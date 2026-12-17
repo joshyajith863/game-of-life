@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Game of Life</title>
+  <style>
+    :root { --bg: #0f1115; --panel: #181b21; --ink: #e6e8ec; --muted: #8a909c; --cell: #5ad1a0; --grid: #1e2229; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font-family: system-ui, sans-serif;
+           display: flex; flex-direction: column; align-items: center; padding: 20px; gap: 14px; }
+    h1 { margin: 0; font-size: 1.3rem; font-weight: 600; }
+    .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center;
+           background: var(--panel); padding: 10px 14px; border-radius: 10px; }
+    button, select { background: #262a33; color: var(--ink); border: 1px solid #333844; border-radius: 6px;
+                     padding: 6px 12px; font: inherit; cursor: pointer; }
+    button.primary { background: var(--cell); color: #0b1a13; border-color: var(--cell); font-weight: 600; }
+    label { color: var(--muted); font-size: .9rem; display: flex; align-items: center; gap: 6px; }
+    canvas { border-radius: 8px; max-width: 100%; cursor: crosshair; touch-action: none; }
+    .stats { color: var(--muted); font-size: .9rem; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <h1>Conway's Game of Life</h1>
+  <div class="bar">
+    <button id="play" class="primary">Play</button>
+    <button id="stepBtn">Step</button>
+    <button id="random">Random</button>
+    <button id="clear">Clear</button>
+    <select id="pattern" aria-label="Insert pattern">
+      <option value="">Insert pattern…</option>
+      <option value="glider">Glider</option>
+      <option value="blinker">Blinker</option>
+      <option value="pulsar">Pulsar</option>
+      <option value="gliderGun">Glider gun</option>
+    </select>
+    <label>Speed <input id="speed" type="range" min="1" max="60" value="12"></label>
+    <label><input id="wrap" type="checkbox" checked> Wrap edges</label>
+  </div>
+  <canvas id="board"></canvas>
+  <div class="stats">Generation <span id="gen">0</span> · Population <span id="pop">0</span> · Click or drag to draw</div>
+
+  <script src="life.js"></script>
+  <script>
+    const ROWS = 60, COLS = 90, SIZE = 10;
+    const canvas = document.getElementById("board");
+    const ctx = canvas.getContext("2d");
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = COLS * SIZE * dpr; canvas.height = ROWS * SIZE * dpr;
+    canvas.style.width = COLS * SIZE + "px";
+    ctx.scale(dpr, dpr);
+
+    const css = getComputedStyle(document.documentElement);
+    const colors = { cell: css.getPropertyValue("--cell"), grid: css.getPropertyValue("--grid"), bg: css.getPropertyValue("--panel") };
+
+    let grid = Life.randomGrid(ROWS, COLS);
+    let gen = 0, running = false, last = 0;
+    const $ = id => document.getElementById(id);
+
+    function draw() {
+      ctx.fillStyle = colors.bg; ctx.fillRect(0, 0, COLS * SIZE, ROWS * SIZE);
+      ctx.fillStyle = colors.grid;
+      for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) ctx.fillRect(c * SIZE, r * SIZE, SIZE - 1, SIZE - 1);
+      ctx.fillStyle = colors.cell;
+      for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) if (grid[r][c]) ctx.fillRect(c * SIZE, r * SIZE, SIZE - 1, SIZE - 1);
+      $("gen").textContent = gen;
+      $("pop").textContent = Life.population(grid);
+    }
+
+    function advance() { grid = Life.step(grid, $("wrap").checked); gen++; draw(); }
+
+    function loop(t) {
+      if (!running) return;
+      if (t - last >= 1000 / $("speed").value) { last = t; advance(); }
+      requestAnimationFrame(loop);
+    }
+
+    function setRunning(on) {
+      running = on;
+      $("play").textContent = on ? "Pause" : "Play";
+      if (on) requestAnimationFrame(loop);
+    }
+
+    $("play").onclick = () => setRunning(!running);
+    $("stepBtn").onclick = () => { setRunning(false); advance(); };
+    $("random").onclick = () => { grid = Life.randomGrid(ROWS, COLS); gen = 0; draw(); };
+    $("clear").onclick = () => { setRunning(false); grid = Life.createGrid(ROWS, COLS); gen = 0; draw(); };
+    $("pattern").onchange = e => {
+      const p = Life.PATTERNS[e.target.value];
+      if (p) Life.place(grid, p, Math.floor((ROWS - p.length) / 2), Math.floor((COLS - p[0].length) / 2));
+      e.target.value = ""; draw();
+    };
+
+    // Drawing: the first cell you touch decides whether the drag paints or erases.
+    let painting = null;
+    function cellAt(e) {
+      const rect = canvas.getBoundingClientRect();
+      return [Math.floor((e.clientY - rect.top) / rect.height * ROWS), Math.floor((e.clientX - rect.left) / rect.width * COLS)];
+    }
+    canvas.addEventListener("pointerdown", e => {
+      const [r, c] = cellAt(e);
+      if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return;
+      painting = grid[r][c] ? 0 : 1;
+      grid[r][c] = painting; draw();
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener("pointermove", e => {
+      if (painting === null) return;
+      const [r, c] = cellAt(e);
+      if (r >= 0 && r < ROWS && c >= 0 && c < COLS && grid[r][c] !== painting) { grid[r][c] = painting; draw(); }
+    });
+    canvas.addEventListener("pointerup", () => (painting = null));
+    document.addEventListener("keydown", e => {
+      if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+      if (e.key === " ") { e.preventDefault(); setRunning(!running); }
+      if (e.key === "s") $("stepBtn").click();
+    });
+
+    draw();
+  </script>
+</body>
+</html>
